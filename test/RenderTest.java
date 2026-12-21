@@ -1,0 +1,414 @@
+package com.zaka.watermark;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+/** 纯 JVM 冒烟测试：跑真实的水印绘制代码（Android 绘图类用桩件替代） */
+public class RenderTest {
+
+    private static int pass = 0;
+    private static int fail = 0;
+
+    public static void main(String[] args) {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+        String stamp = "2026-12-20 15:33:08";
+
+        // 1. 大图默认配置，水印不越界
+        WatermarkConfig cfg = new WatermarkConfig();
+        cfg.address = "杭州市西湖区文三路 90 号";
+        RectF b1 = WatermarkRenderer.measure(cfg, stamp, 4000, 3000);
+        check("大图水印落在画面内",
+                b1.left >= 0 && b1.top >= 0 && b1.right <= 4000 && b1.bottom <= 3000,
+                b1.left + "," + b1.top + " → " + b1.right + "," + b1.bottom);
+        check("大图水印有实际尺寸", b1.width() > 100 && b1.height() > 20,
+                "w=" + b1.width() + " h=" + b1.height());
+        check("大图水印宽度不超过画面 92%", b1.width() <= 4000 * 0.93f, "w=" + b1.width());
+
+        // 2. 超长地址自动折行
+        WatermarkConfig cfg2 = cfg.copy();
+        cfg2.address = "浙江省杭州市西湖区文三路 90 号天堂软件园 A 座 12 楼 1201 会议室靠窗那个位置";
+        Paint p2 = WatermarkRenderer.newTextPaint(0.045f * 600);
+        List<String> lines2 = WatermarkRenderer.buildLines(p2, cfg2, stamp, 800 * 0.92f);
+        check("长地址自动折成多行", lines2.size() >= 3, "行数=" + lines2.size());
+        RectF b2 = WatermarkRenderer.measure(cfg2, stamp, 800, 600);
+        check("800x600 大字号水印不越界",
+                b2.left >= 0 && b2.top >= 0 && b2.right <= 800 && b2.bottom <= 600,
+                b2.left + "," + b2.top + " → " + b2.right + "," + b2.bottom);
+
+        // 3. 位置比例边界（左上角、右下角、超出范围）
+        WatermarkConfig cfg3 = cfg.copy();
+        cfg3.xRatio = 0f;
+        cfg3.yRatio = 0f;
+        RectF b3 = WatermarkRenderer.measure(cfg3, stamp, 1000, 1000);
+        check("左上角贴边不越界", b3.left >= 0 && b3.top >= 0, b3.left + "," + b3.top);
+
+        cfg3.xRatio = 1f;
+        cfg3.yRatio = 1f;
+        RectF b4 = WatermarkRenderer.measure(cfg3, stamp, 1000, 1000);
+        check("右下角贴边不越界", b4.right <= 1000 && b4.bottom <= 1000, b4.right + "," + b4.bottom);
+
+        cfg3.xRatio = -3f;
+        cfg3.yRatio = 5f;
+        RectF b5 = WatermarkRenderer.measure(cfg3, stamp, 1000, 1000);
+        check("非法比例自动夹回画面", b5.left >= 0 && b5.top >= 0 && b5.right <= 1000 && b5.bottom <= 1000,
+                b5.left + "," + b5.top + " → " + b5.right + "," + b5.bottom);
+
+        // 4. 内容为空时不画东西
+        WatermarkConfig cfg4 = cfg.copy();
+        cfg4.address = "";
+        Canvas c0 = new Canvas();
+        WatermarkRenderer.draw(c0, 1000, 1000, cfg4, "");
+        check("无内容时不落笔", c0.drawTextCalls == 0, "calls=" + c0.drawTextCalls);
+
+        // 5. 正常绘制 = 行数 ×（阴影 + 描边 + 实心）三层
+        Canvas c1 = new Canvas();
+        WatermarkRenderer.draw(c1, 4000, 3000, cfg, stamp);
+        Paint p1 = WatermarkRenderer.newTextPaint(0.035f * 3000);
+        int lineCount = WatermarkRenderer.buildLines(p1, cfg, stamp, 4000 * 0.92f).size();
+        check("绘制层数正确", c1.drawTextCalls == lineCount * 3,
+                "lines=" + lineCount + " calls=" + c1.drawTextCalls);
+
+        // 6. 不同分辨率下视觉比例一致（批量输出观感统一）
+        WatermarkConfig cA = cfg.copy();
+        RectF ba = WatermarkRenderer.measure(cA, stamp, 1000, 750);
+        RectF bb = WatermarkRenderer.measure(cA, stamp, 4000, 3000);
+        float ra = ba.height() / 750f;
+        float rb = bb.height() / 3000f;
+        check("大小图字高比例一致", Math.abs(ra - rb) < 0.01f, ra + " vs " + rb);
+
+        // 7. 极小图 + 极端参数不崩
+        try {
+            WatermarkConfig c7 = cfg.copy();
+            c7.sizeRatio = 0.09f;
+            c7.alpha = 0;
+            c7.stroke = true;
+            c7.shadow = true;
+            Canvas c7c = new Canvas();
+            WatermarkRenderer.draw(c7c, 40, 30, c7, stamp);
+            check("40x30 极小图不崩", true, "calls=" + c7c.drawTextCalls);
+        } catch (Exception e) {
+            check("40x30 极小图不崩", false, e.toString());
+        }
+
+        // 8. 时间格式模板
+        long t0 = 1797751988000L; // 2026-12-20 15:33:08 (UTC+8)
+        check("默认格式", TimeFmt.format("yyyy-MM-dd HH:mm:ss", t0).startsWith("2026-12-20 15:3"),
+                TimeFmt.format("yyyy-MM-dd HH:mm:ss", t0));
+        check("中文格式", TimeFmt.format("yyyy年MM月dd日 HH:mm", t0).startsWith("2026年12月20日"),
+                TimeFmt.format("yyyy年MM月dd日 HH:mm", t0));
+        check("空模板回落默认", TimeFmt.format("", t0).length() >= 19, TimeFmt.format("", t0));
+        check("坏模板不抛异常", TimeFmt.format("yyyy-MM-dd 'oops", t0).length() > 0,
+                TimeFmt.format("yyyy-MM-dd 'oops", t0));
+
+        // 9. 自定义水印：位置独立、落在画面内
+        WatermarkConfig cfg9 = cfg.copy();
+        cfg9.customText = "打卡第 12 天";
+        RectF bc = WatermarkRenderer.measureCustom(cfg9, 4000, 3000);
+        check("自定义水印落在画面内",
+                !bc.isEmpty() && bc.left >= 0 && bc.top >= 0 && bc.right <= 4000 && bc.bottom <= 3000,
+                bc.left + "," + bc.top + " → " + bc.right + "," + bc.bottom);
+        check("自定义水印有实际尺寸", bc.width() > 50 && bc.height() > 20,
+                "w=" + bc.width() + " h=" + bc.height());
+
+        cfg9.customY = 0.2f;
+        RectF bcTop = WatermarkRenderer.measureCustom(cfg9, 4000, 3000);
+        cfg9.customY = 0.8f;
+        RectF bcBottom = WatermarkRenderer.measureCustom(cfg9, 4000, 3000);
+        check("自定义水印位置可独立移动", bcBottom.top > bcTop.top + 500,
+                bcTop.top + " → " + bcBottom.top);
+
+        // 10. 两块水印都画：行数 × 三层
+        cfg9.customText = "第 1 行\n第 2 行";
+        Canvas c10 = new Canvas();
+        WatermarkRenderer.draw(c10, 4000, 3000, cfg9, stamp);
+        Paint p10 = WatermarkRenderer.newTextPaint(0.035f * 3000);
+        int mainLines = WatermarkRenderer.buildLines(p10, cfg9, stamp, 4000 * 0.92f).size();
+        int custLines = WatermarkRenderer.customLines(p10, cfg9, 4000 * 0.92f).size();
+        check("两块水印都画出来", c10.drawTextCalls == (mainLines + custLines) * 3,
+                "main=" + mainLines + " custom=" + custLines + " calls=" + c10.drawTextCalls);
+
+        // 11. 自定义水印按换行分行
+        cfg9.customText = "第一行\n第二行\n第三行";
+        List<String> ml = WatermarkRenderer.customLines(p10, cfg9, 4000 * 0.92f);
+        check("自定义水印按换行分行", ml.size() == 3, "行数=" + ml.size());
+
+        // 12. 空自定义水印不占位、不绘制
+        WatermarkConfig cfg12 = cfg.copy();
+        cfg12.customText = "   ";
+        check("空自定义水印不占位", WatermarkRenderer.measureCustom(cfg12, 1000, 1000).isEmpty(),
+                "empty=" + WatermarkRenderer.measureCustom(cfg12, 1000, 1000).isEmpty());
+
+        // 13. 文件名按修改后的时间，同秒重名自动加后缀
+        String base = Naming.baseName(t0);
+        check("文件名按修改时间", base.equals("20261220_153308"), base);
+        Set<String> used = new HashSet<>();
+        String n1 = Naming.unique(base, used);
+        String n2 = Naming.unique(base, used);
+        String n3 = Naming.unique(base, used);
+        check("同秒重名自动加后缀",
+                n1.equals(base) && n2.equals(base + "-2") && n3.equals(base + "-3"),
+                n1 + " / " + n2 + " / " + n3);
+
+        // 14. 经纬度微幅随机：不超半径、每张不同、0 米不动
+        double lat0 = 30.2741, lon0 = 120.1551;
+        Random rnd = new Random(7);
+        double maxD = 0, maxD15 = 0;
+        int distinct = 0;
+        double lastLat = lat0;
+        for (int i = 0; i < 500; i++) {
+            double[] o = GeoJitter.offset(lat0, lon0, 80, rnd);
+            double d = GeoJitter.distanceMeters(lat0, lon0, o[0], o[1]);
+            maxD = Math.max(maxD, d);
+            if (Math.abs(o[0] - lastLat) > 1e-9) {
+                distinct++;
+            }
+            lastLat = o[0];
+            double[] o2 = GeoJitter.offset(lat0, lon0, 15, rnd);
+            maxD15 = Math.max(maxD15, GeoJitter.distanceMeters(lat0, lon0, o2[0], o2[1]));
+        }
+        check("抖动不超过设定半径", maxD <= 80.5, "max=" + Math.round(maxD * 10) / 10.0);
+        check("幅度可调：15 米档更小", maxD15 <= 15.5 && maxD > 20, "max15=" + Math.round(maxD15 * 10) / 10.0);
+        check("每张图坐标都不同", distinct > 450, "distinct=" + distinct);
+        double[] zero = GeoJitter.offset(lat0, lon0, 0, rnd);
+        check("半径 0 时坐标不变", zero[0] == lat0 && zero[1] == lon0, zero[0] + "," + zero[1]);
+        check("没有坐标时不乱编", Double.isNaN(GeoJitter.offset(Double.NaN, 0, 80, rnd)[0]), "NaN 保留");
+
+        // 15. 多套水印样式：变量替换、动态更新、边界与分辨率一致性
+        testStyles();
+        // 16. 目标应用移植样式（28 套）：内容、边界、比例与兼容性
+        testTargetStyles();
+
+        System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
+        if (fail > 0) {
+            System.exit(1);
+        }
+    }
+
+    private static void testStyles() {
+        String stamp = "2026-12-20 15:33:08";
+        String addr = "杭州市西湖区文三路";
+        String custom1 = "打卡第 12 天\n周末散步";
+        String stamp2 = "2027-01-01 08:00:00";
+        String addr2 = "上海市浦东新区世纪大道";
+        String custom2 = "第 3 天";
+        int[][] dims = {{4000, 3000}, {1920, 1080}, {1000, 750}, {800, 600}, {1080, 1920}};
+
+        check("样式总数不少于 8 套", WatermarkStyles.COUNT >= 8, "count=" + WatermarkStyles.COUNT);
+        WatermarkConfig cp = new WatermarkConfig();
+        cp.style = WatermarkStyles.CHECKIN;
+        check("配置拷贝保留样式", cp.copy().style == WatermarkStyles.CHECKIN, "style=" + cp.copy().style);
+        check("默认样式仍为经典", new WatermarkConfig().style == WatermarkStyles.CLASSIC,
+                "style=" + new WatermarkConfig().style);
+
+        for (int style = 1; style < WatermarkStyles.COUNT; style++) {
+            String name = WatermarkStyles.name(style);
+            WatermarkConfig sc = new WatermarkConfig();
+            sc.style = style;
+            sc.textColor = WatermarkStyles.defaultTextColor(style);
+            sc.address = addr;
+            sc.customText = custom1;
+
+            boolean inBounds = true;
+            StringBuilder bad = new StringBuilder();
+            for (int[] d : dims) {
+                int w = d[0];
+                int h = d[1];
+                RectF mb = WatermarkRenderer.measure(sc, stamp, w, h);
+                RectF cb = WatermarkRenderer.measureCustom(sc, w, h);
+                if (mb.isEmpty() || cb.isEmpty()) {
+                    inBounds = false;
+                    bad.append(w).append("x").append(h).append(" empty; ");
+                    continue;
+                }
+                if (mb.left < -0.5f || mb.top < -0.5f || mb.right > w + 0.5f || mb.bottom > h + 0.5f) {
+                    inBounds = false;
+                    bad.append(w).append("x").append(h).append(" main=").append(mb.left).append(",").append(mb.top)
+                            .append("→").append(mb.right).append(",").append(mb.bottom).append("; ");
+                }
+                if (cb.left < -0.5f || cb.top < -0.5f || cb.right > w + 0.5f || cb.bottom > h + 0.5f) {
+                    inBounds = false;
+                    bad.append(w).append("x").append(h).append(" custom=").append(cb.left).append(",").append(cb.top)
+                            .append("→").append(cb.right).append(",").append(cb.bottom).append("; ");
+                }
+            }
+            check("样式[" + name + "] 多分辨率不越界", inBounds, bad.length() == 0 ? "ok" : bad.toString());
+
+            Canvas cs = new Canvas();
+            WatermarkRenderer.draw(cs, 4000, 3000, sc, stamp);
+            String joined = joinTexts(cs);
+            check("样式[" + name + "] 时间变量替换准确", joined.contains(stamp), joined);
+            check("样式[" + name + "] 地点变量替换准确", joined.contains(addr), joined);
+            check("样式[" + name + "] 自定义变量替换准确",
+                    cs.texts.contains("打卡第 12 天") && cs.texts.contains("周末散步"), joined);
+
+            WatermarkConfig sc2 = sc.copy();
+            sc2.address = addr2;
+            sc2.customText = custom2;
+            Canvas cs2 = new Canvas();
+            WatermarkRenderer.draw(cs2, 4000, 3000, sc2, stamp2);
+            String joined2 = joinTexts(cs2);
+            check("样式[" + name + "] 变量动态更新",
+                    joined2.contains(stamp2) && joined2.contains(addr2) && cs2.texts.contains(custom2)
+                            && !joined2.contains(stamp) && !joined2.contains(addr),
+                    joined2);
+
+            RectF b1 = WatermarkRenderer.measure(sc, stamp, 1000, 750);
+            RectF b2 = WatermarkRenderer.measure(sc, stamp, 4000, 3000);
+            boolean sameRatio = Math.abs(b1.width() / 1000f - b2.width() / 4000f) < 0.005f
+                    && Math.abs(b1.height() / 750f - b2.height() / 3000f) < 0.005f;
+            check("样式[" + name + "] 预览与输出分辨率比例一致", sameRatio,
+                    b1.width() + "x" + b1.height() + " vs " + b2.width() + "x" + b2.height());
+
+            RectF c1 = WatermarkRenderer.measureCustom(sc, 1000, 750);
+            RectF c2 = WatermarkRenderer.measureCustom(sc, 4000, 3000);
+            boolean sameCustomRatio = Math.abs(c1.width() / 1000f - c2.width() / 4000f) < 0.005f
+                    && Math.abs(c1.height() / 750f - c2.height() / 3000f) < 0.005f;
+            check("样式[" + name + "] 自定义块分辨率比例一致", sameCustomRatio,
+                    c1.width() + "x" + c1.height() + " vs " + c2.width() + "x" + c2.height());
+
+            WatermarkConfig empty = sc.copy();
+            empty.address = "";
+            empty.customText = "";
+            check("样式[" + name + "] 空自定义水印不占位",
+                    WatermarkRenderer.measureCustom(empty, 1000, 1000).isEmpty(), "empty");
+            Canvas cOnly = new Canvas();
+            WatermarkRenderer.draw(cOnly, 1000, 750, empty, stamp);
+            check("样式[" + name + "] 仅时间也能渲染", joinTexts(cOnly).contains(stamp), joinTexts(cOnly));
+
+            try {
+                WatermarkConfig tiny = sc.copy();
+                tiny.address = "浙江省杭州市西湖区文三路 90 号天堂软件园 A 座 12 楼";
+                Canvas tc = new Canvas();
+                WatermarkRenderer.draw(tc, 40, 30, tiny, stamp);
+                check("样式[" + name + "] 极小图不崩", tc.drawTextCalls > 0, "calls=" + tc.drawTextCalls);
+            } catch (Exception e) {
+                check("样式[" + name + "] 极小图不崩", false, e.toString());
+            }
+        }
+    }
+
+    private static void testTargetStyles() {
+        long t1 = 1797751988000L; // 2026-12-20 15:33:08 (UTC+8)
+        long t2 = 1798761600000L; // 2027-01-01 08:00:00 (UTC+8)
+        String stamp1 = "2026-12-20 15:33:08";
+        String stamp2 = "2027-01-01 08:00:00";
+        String addr = "上海市浦东新区世纪大道";
+        String custom = "自定义测试";
+        int[][] dims = {{4000, 3000}, {1920, 1080}, {1000, 750}, {800, 600}, {1080, 1920}};
+        int[] noAddr = {6102, 6105, 6108, 6112, 6126, 6136};
+
+        check("目标样式数量为 28", TargetStyles.count() == 28, "count=" + TargetStyles.count());
+        for (int i = 0; i < TargetStyles.count(); i++) {
+            int id = TargetStyles.idAt(i);
+            String name = TargetStyles.name(id);
+            WatermarkConfig sc = new WatermarkConfig();
+            sc.style = id;
+            sc.textColor = TargetStyles.defaultAccent(id);
+            sc.address = addr;
+            sc.customText = custom;
+
+            boolean inBounds = true;
+            StringBuilder bad = new StringBuilder();
+            for (int[] d : dims) {
+                int w = d[0];
+                int h = d[1];
+                RectF b = WatermarkRenderer.measure(sc, stamp1, w, h, t1);
+                if (b.isEmpty() || b.left < -0.5f || b.top < -0.5f
+                        || b.right > w + 0.5f || b.bottom > h + 0.5f) {
+                    inBounds = false;
+                    bad.append(w).append("x").append(h).append("=")
+                            .append(b.left).append(",").append(b.top).append(",")
+                            .append(b.right).append(",").append(b.bottom).append("; ");
+                }
+            }
+            check("目标样式[" + id + " " + name + "] 多分辨率不越界", inBounds,
+                    bad.length() == 0 ? "ok" : bad.toString());
+            check("目标样式[" + id + "] 无独立自定义块",
+                    WatermarkRenderer.measureCustom(sc, 1000, 750).isEmpty(), "empty");
+
+            Canvas c1 = new Canvas();
+            WatermarkRenderer.draw(c1, 4000, 3000, sc, stamp1, t1);
+            String joined = joinTexts(c1);
+            check("目标样式[" + id + "] 可渲染且含时间", c1.drawTextCalls > 0 && joined.length() > 0, joined);
+            boolean hasTime = joined.contains("15:33") || joined.contains("2026") || joined.contains("12月20日");
+            check("目标样式[" + id + "] 时间变量准确", hasTime, joined);
+            check("目标样式[" + id + "] 自定义文字变量准确", joined.contains(custom), joined);
+            boolean expectAddr = true;
+            for (int n : noAddr) {
+                if (n == id) {
+                    expectAddr = false;
+                }
+            }
+            if (expectAddr) {
+                check("目标样式[" + id + "] 地点变量准确", joined.contains(addr), joined);
+            }
+
+            WatermarkConfig sc2 = sc.copy();
+            sc2.address = "杭州市西湖区文三路";
+            sc2.customText = "第二个标题";
+            Canvas c2 = new Canvas();
+            WatermarkRenderer.draw(c2, 4000, 3000, sc2, stamp2, t2);
+            String joined2 = joinTexts(c2);
+            boolean newTime = joined2.contains("08:00") || joined2.contains("2027") || joined2.contains("1月1日");
+            check("目标样式[" + id + "] 变量动态更新",
+                    newTime && joined2.contains("第二个标题") && !joined2.contains(custom),
+                    joined2);
+
+            RectF b1 = WatermarkRenderer.measure(sc, stamp1, 1000, 750, t1);
+            RectF b2 = WatermarkRenderer.measure(sc, stamp1, 4000, 3000, t1);
+            boolean ratio = Math.abs(b1.width() / 1000f - b2.width() / 4000f) < 0.005f
+                    && Math.abs(b1.height() / 750f - b2.height() / 3000f) < 0.005f;
+            check("目标样式[" + id + "] 预览与输出比例一致", ratio,
+                    b1.width() + "x" + b1.height() + " vs " + b2.width() + "x" + b2.height());
+
+            try {
+                WatermarkConfig tiny = sc.copy();
+                Canvas tc = new Canvas();
+                WatermarkRenderer.draw(tc, 40, 30, tiny, stamp1, t1);
+                check("目标样式[" + id + "] 极小图不崩", tc.drawTextCalls > 0, "calls=" + tc.drawTextCalls);
+            } catch (Exception e) {
+                check("目标样式[" + id + "] 极小图不崩", false, e.toString());
+            }
+        }
+        // 785/1000 字体字号缩放：同一样式放大字号后块尺寸变大
+        WatermarkConfig big = new WatermarkConfig();
+        big.style = 6134;
+        big.textColor = TargetStyles.defaultAccent(6134);
+        big.address = addr;
+        RectF normal = WatermarkRenderer.measure(big, stamp1, 1000, 750, t1);
+        big.sizeRatio = 0.05f;
+        RectF scaled = WatermarkRenderer.measure(big, stamp1, 1000, 750, t1);
+        check("目标样式支持字号缩放", scaled.width() > normal.width() * 1.2f,
+                normal.width() + " -> " + scaled.width());
+        // Alpha 兼容：透明度为 0 时仍可渲染不崩
+        WatermarkConfig zero = big.copy();
+        zero.alpha = 0;
+        Canvas zc = new Canvas();
+        WatermarkRenderer.draw(zc, 1000, 750, zero, stamp1, t1);
+        check("目标样式透明度为 0 可渲染", zc.drawTextCalls > 0, "calls=" + zc.drawTextCalls);
+    }
+
+    private static String joinTexts(Canvas c) {
+        StringBuilder sb = new StringBuilder();
+        for (String t : c.texts) {
+            sb.append(t).append('|');
+        }
+        return sb.toString();
+    }
+
+    private static void check(String name, boolean ok, String detail) {
+        if (ok) {
+            pass++;
+            System.out.println("  PASS  " + name + "   [" + detail + "]");
+        } else {
+            fail++;
+            System.out.println("  FAIL  " + name + "   [" + detail + "]");
+        }
+    }
+}
