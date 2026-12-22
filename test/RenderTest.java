@@ -96,13 +96,26 @@ public class RenderTest {
             check("40x30 极小图不崩", false, e.toString());
         }
 
-        // 8. 时间格式模板
+        // 8. 时间格式模板：秒数统一移除，保留年月日与时分
         long t0 = 1797751988000L; // 2026-12-20 15:33:08 (UTC+8)
-        check("默认格式", TimeFmt.format("yyyy-MM-dd HH:mm:ss", t0).startsWith("2026-12-20 15:3"),
+        check("默认格式去掉秒",
+                "2026-12-20 15:33".equals(TimeFmt.format("yyyy-MM-dd HH:mm:ss", t0)),
                 TimeFmt.format("yyyy-MM-dd HH:mm:ss", t0));
+        check("默认配置模板不含秒",
+                TimeFmt.format(new WatermarkConfig().timePattern, t0).equals("2026-12-20 15:33"),
+                WatermarkConfig.class.cast(new WatermarkConfig()).timePattern);
+        check("只有秒的模板也去掉秒",
+                "2026-12-20 15:33".equals(TimeFmt.format("yyyy-MM-dd HH:mm:ss.SSS", t0)),
+                TimeFmt.format("yyyy-MM-dd HH:mm:ss.SSS", t0));
+        check("纯时分格式", "15:33".equals(TimeFmt.format("HH:mm:ss", t0)),
+                TimeFmt.format("HH:mm:ss", t0));
+        check("中文字面量秒也去掉",
+                "2026年12月20日 15时33分".equals(TimeFmt.format("yyyy年MM月dd日 HH时mm分ss秒", t0)),
+                TimeFmt.format("yyyy年MM月dd日 HH时mm分ss秒", t0));
         check("中文格式", TimeFmt.format("yyyy年MM月dd日 HH:mm", t0).startsWith("2026年12月20日"),
                 TimeFmt.format("yyyy年MM月dd日 HH:mm", t0));
-        check("空模板回落默认", TimeFmt.format("", t0).length() >= 19, TimeFmt.format("", t0));
+        check("空模板回落默认", TimeFmt.format("", t0).equals("2026-12-20 15:33"),
+                TimeFmt.format("", t0));
         check("坏模板不抛异常", TimeFmt.format("yyyy-MM-dd 'oops", t0).length() > 0,
                 TimeFmt.format("yyyy-MM-dd 'oops", t0));
 
@@ -183,6 +196,10 @@ public class RenderTest {
         testStyles();
         // 16. 目标应用移植样式（28 套）：内容、边界、比例与兼容性
         testTargetStyles();
+        // 17. 内置字体选择：5 款内置中文字体 + 系统默认，实时切换与渲染兼容性
+        testFonts();
+        // 18. 批量时间递增：默认随机 4~8 分钟，自定义区间边界校验
+        testBatchTime();
 
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) {
@@ -392,6 +409,170 @@ public class RenderTest {
         Canvas zc = new Canvas();
         WatermarkRenderer.draw(zc, 1000, 750, zero, stamp1, t1);
         check("目标样式透明度为 0 可渲染", zc.drawTextCalls > 0, "calls=" + zc.drawTextCalls);
+    }
+
+    private static void testFonts() {
+        long t1 = 1797751988000L;
+        String time = TimeFmt.format("yyyy-MM-dd HH:mm:ss", t1);
+        String addr = "杭州市西湖区文三路";
+        String custom = "打卡第 12 天";
+        Fonts.init(new android.content.Context());
+
+        check("内置字体数量为 5 款", Fonts.count() == 6, "count=" + Fonts.count() + "（含系统默认）");
+        WatermarkConfig fc = new WatermarkConfig();
+        fc.font = 3;
+        check("配置拷贝保留字体", fc.copy().font == 3, "font=" + fc.copy().font);
+        for (int f = 0; f < Fonts.count(); f++) {
+            check("字体[" + Fonts.name(f) + "]可加载",
+                    Fonts.typeface(f, false) != null && Fonts.typeface(f, true) != null, Fonts.name(f));
+        }
+
+        int[] styles = {WatermarkStyles.CLASSIC, WatermarkStyles.BUSINESS, WatermarkStyles.MAGAZINE,
+                WatermarkStyles.FILM, WatermarkStyles.FRESH, WatermarkStyles.CHECKIN,
+                WatermarkStyles.ENGINEERING, WatermarkStyles.BOLD, WatermarkStyles.POLAROID, 6101, 6127, 6129};
+        for (int f = 0; f < Fonts.count(); f++) {
+            boolean ok = true;
+            String detail = "";
+            for (int style : styles) {
+                WatermarkConfig c = new WatermarkConfig();
+                c.font = f;
+                c.style = style;
+                c.address = addr;
+                c.customText = custom;
+                c.startTime = t1;
+                RectF b = WatermarkRenderer.measure(c, time, 4000, 3000, t1);
+                if (b.isEmpty() || b.left < -0.5f || b.top < -0.5f
+                        || b.right > 4000.5f || b.bottom > 3000.5f) {
+                    ok = false;
+                    detail += style + ":bounds;";
+                }
+                Canvas cv = new Canvas();
+                WatermarkRenderer.draw(cv, 4000, 3000, c, time, t1);
+                String joined = joinTexts(cv);
+                if (cv.drawTextCalls == 0 || !joined.contains(time.contains("15:33") ? "15:33" : time)) {
+                    ok = false;
+                    detail += style + ":text;";
+                }
+                if (c.font != f || c.address != addr || !custom.equals(c.customText)) {
+                    ok = false;
+                    detail += style + ":mutated;";
+                }
+            }
+            check("字体[" + Fonts.name(f) + "]全部样式可渲染且不改其他参数", ok,
+                    detail.length() == 0 ? "ok" : detail);
+        }
+
+        // 字体切换后预览与输出比例仍一致
+        WatermarkConfig f1 = new WatermarkConfig();
+        f1.style = 6101;
+        f1.font = 1;
+        f1.address = addr;
+        RectF small = WatermarkRenderer.measure(f1, time, 1000, 750, t1);
+        RectF large = WatermarkRenderer.measure(f1, time, 4000, 3000, t1);
+        check("切换字体后预览与输出比例一致",
+                Math.abs(small.width() / 1000f - large.width() / 4000f) < 0.01f
+                        && Math.abs(small.height() / 750f - large.height() / 3000f) < 0.01f,
+                small.width() + " vs " + large.width());
+
+        // 回归：所有目标样式的时间文字不再出现秒
+        boolean noSeconds = true;
+        String bad = "";
+        for (int i = 0; i < TargetStyles.count(); i++) {
+            int id = TargetStyles.idAt(i);
+            WatermarkConfig c = new WatermarkConfig();
+            c.style = id;
+            c.textColor = TargetStyles.defaultAccent(id);
+            c.address = addr;
+            c.customText = custom;
+            Canvas cv = new Canvas();
+            WatermarkRenderer.draw(cv, 4000, 3000, c, time, t1);
+            String joined = joinTexts(cv);
+            if (joined.matches("(?s).*\\d{1,2}:\\d{2}:\\d{2}.*")) {
+                noSeconds = false;
+                bad += id + ";";
+            }
+        }
+        check("全部样式时间显示不含秒", noSeconds, bad.length() == 0 ? "ok" : bad);
+    }
+
+    private static void testBatchTime() {
+        WatermarkConfig def = new WatermarkConfig();
+        check("默认递增模式为随机范围", def.advanceMode == 1, "mode=" + def.advanceMode);
+        check("默认随机范围 4~8 分钟", def.randMin == 4 && def.randMax == 8,
+                def.randMin + "~" + def.randMax);
+        WatermarkConfig cp = def.copy();
+        check("配置拷贝保留随机范围",
+                cp.advanceMode == 1 && cp.randMin == 4 && cp.randMax == 8,
+                cp.advanceMode + " " + cp.randMin + "~" + cp.randMax);
+
+        Random rnd = new Random(20261222L);
+        boolean inRange = true;
+        boolean hitMin = false;
+        boolean hitMax = false;
+        int badValue = -1;
+        for (int i = 0; i < 10000; i++) {
+            int v = WatermarkConfig.nextStepMinutes(1, 10, 4, 8, rnd);
+            if (v < 4 || v > 8) {
+                inRange = false;
+                badValue = v;
+                break;
+            }
+            if (v == 4) {
+                hitMin = true;
+            }
+            if (v == 8) {
+                hitMax = true;
+            }
+        }
+        check("默认随机结果全部落在 4~8 分钟内", inRange, badValue == -1 ? "10000 次全部合法" : "越界=" + badValue);
+        check("默认随机可覆盖上下边界", hitMin && hitMax, "hitMin=" + hitMin + " hitMax=" + hitMax);
+
+        int[] ranges = {3, 7, 0, 5, 12, 12};
+        for (int i = 0; i < ranges.length; i += 2) {
+            int lo = ranges[i];
+            int hi = ranges[i + 1];
+            boolean ok = true;
+            int bad = -1;
+            for (int k = 0; k < 5000; k++) {
+                int v = WatermarkConfig.nextStepMinutes(1, 10, lo, hi, rnd);
+                if (v < lo || v > hi) {
+                    ok = false;
+                    bad = v;
+                    break;
+                }
+            }
+            check("自定义随机区间 [" + lo + "," + hi + "] 不越界", ok,
+                    bad == -1 ? "5000 次全部合法" : "越界=" + bad);
+        }
+
+        // 区间上下限写反时自动纠正，结果仍落在较小值~较大值之间
+        boolean swappedOk = true;
+        for (int i = 0; i < 2000; i++) {
+            int v = WatermarkConfig.nextStepMinutes(1, 10, 8, 4, rnd);
+            if (v < 4 || v > 8) {
+                swappedOk = false;
+                break;
+            }
+        }
+        check("随机区间写反也能自动纠正", swappedOk, "4~8");
+        // 固定步长模式保持原行为
+        check("固定步长模式仍按步长递增",
+                WatermarkConfig.nextStepMinutes(0, 10, 4, 8, rnd) == 10, "10");
+        // 模拟批量生成 500 张的累计时间戳，相邻差值均在区间内
+        long t = 1797751988000L;
+        long prev = t;
+        boolean stepsOk = true;
+        for (int i = 0; i < 500; i++) {
+            int step = WatermarkConfig.nextStepMinutes(1, 10, 4, 8, rnd);
+            t += step * 60000L;
+            long diffMin = (t - prev) / 60000L;
+            if (diffMin < 4 || diffMin > 8) {
+                stepsOk = false;
+                break;
+            }
+            prev = t;
+        }
+        check("批量 500 张时间戳相邻间隔均在 4~8 分钟内", stepsOk, "ok");
     }
 
     private static String joinTexts(Canvas c) {

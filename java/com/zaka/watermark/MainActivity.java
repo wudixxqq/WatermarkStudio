@@ -60,7 +60,7 @@ public class MainActivity extends Activity {
             0xFF6BE58A, 0xFFFF7AD9, 0xFFB388FF, 0xFFD0D0D0, 0xFF00E5A0
     };
     private static final String[] PATTERNS = {
-            "yyyy-MM-dd HH:mm:ss", "yyyy年MM月dd日 HH:mm", "MM/dd HH:mm", "yyyy-MM-dd", "HH:mm:ss"
+            "yyyy-MM-dd HH:mm", "yyyy年MM月dd日 HH:mm", "MM/dd HH:mm", "yyyy-MM-dd", "HH:mm"
     };
 
     private final WatermarkConfig cfg = new WatermarkConfig();
@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
     private final Random random = new Random();
 
     private PreviewView preview;
-    private LinearLayout thumbRow, styleRows, colorRow, chipRow, rowFixed, rowRandom, progressBox;
+    private LinearLayout thumbRow, styleRows, colorRow, fontRow, chipRow, rowFixed, rowRandom, progressBox;
     private TextView tvCount, tvSizeVal, tvAlphaVal, tvProgress, tvJitterVal;
     private EditText etPattern, etAddress, etCustom, etStep, etRandMin, etRandMax;
     private SeekBar sbSize, sbAlpha, sbJitter;
@@ -84,6 +84,7 @@ public class MainActivity extends Activity {
     private final List<View> swatches = new ArrayList<>();
     private final List<View> styleChips = new ArrayList<>();
     private final List<Integer> styleValues = new ArrayList<>();
+    private final List<TextView> fontChips = new ArrayList<>();
 
     private int selectedColor = 0;
     private boolean busy = false;
@@ -94,9 +95,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
         TargetStyles.init(getApplicationContext());
+        Fonts.init(getApplicationContext());
         bind();
         setupStyles();
         setupColors();
+        setupFonts();
         setupChips();
         wire();
         syncConfig();
@@ -110,6 +113,7 @@ public class MainActivity extends Activity {
         thumbRow = findViewById(R.id.thumb_row);
         styleRows = findViewById(R.id.style_rows);
         colorRow = findViewById(R.id.color_row);
+        fontRow = findViewById(R.id.font_row);
         chipRow = findViewById(R.id.chip_row);
         rowFixed = findViewById(R.id.row_fixed);
         rowRandom = findViewById(R.id.row_random);
@@ -268,6 +272,61 @@ public class MainActivity extends Activity {
             lp.width = size;
             lp.height = size;
             v.setLayoutParams(lp);
+        }
+    }
+
+    private void setupFonts() {
+        for (int i = 0; i < Fonts.count(); i++) {
+            final int font = i;
+            TextView chip = new TextView(this);
+            chip.setText(Fonts.name(i));
+            chip.setTextSize(13f);
+            chip.setTypeface(Fonts.typeface(i, false));
+            // 统一固定高度并关闭字体额外留白，避免思源黑体/宋体的字体度量差异把选项卡撑高
+            chip.setIncludeFontPadding(false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setPadding(dp(13), 0, dp(13), 0);
+            int chipH = dp(34);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, chipH);
+            lp.rightMargin = dp(7);
+            chip.setLayoutParams(lp);
+            chip.setMinHeight(chipH);
+            chip.setMaxHeight(chipH);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    applyFont(font);
+                }
+            });
+            fontRow.addView(chip);
+            fontChips.add(chip);
+        }
+        paintFontChips();
+    }
+
+    private void applyFont(int font) {
+        cfg.font = font;
+        paintFontChips();
+        preview.invalidate();
+    }
+
+    private void paintFontChips() {
+        for (int i = 0; i < fontChips.size(); i++) {
+            TextView chip = fontChips.get(i);
+            GradientDrawable d = new GradientDrawable();
+            d.setCornerRadius(dp(16));
+            if (i == cfg.font) {
+                d.setColor(0xFF20304D);
+                d.setStroke(dp(1), 0xFF4F8CFF);
+                chip.setTextColor(0xFFDCE8FF);
+            } else {
+                d.setColor(0xFF1B2130);
+                d.setStroke(dp(1), 0xFF2C3444);
+                chip.setTextColor(0xFF9FB0CC);
+            }
+            chip.setBackground(d);
         }
     }
 
@@ -759,15 +818,10 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         failed.add(nameList.get(i));
                     }
-                    // 递增下一张的时间
-                    if (snap.advanceMode == 0) {
-                        t += Math.max(0, snap.stepMinutes) * 60000L;
-                    } else {
-                        int lo = Math.min(snap.randMin, snap.randMax);
-                        int hi = Math.max(snap.randMin, snap.randMax);
-                        int delta = lo + (hi > lo ? random.nextInt(hi - lo + 1) : 0);
-                        t += Math.max(0, delta) * 60000L;
-                    }
+                    // 递增下一张的时间（随机模式结果严格落在用户设定区间内）
+                    int step = WatermarkConfig.nextStepMinutes(
+                            snap.advanceMode, snap.stepMinutes, snap.randMin, snap.randMax, random);
+                    t += step * 60000L;
                     final int done = i + 1;
                     ui.post(new Runnable() {
                         @Override
@@ -842,8 +896,8 @@ public class MainActivity extends Activity {
         cfg.writeExif = swExif.isChecked();
         cfg.advanceMode = rgMode.getCheckedRadioButtonId() == R.id.rb_random ? 1 : 0;
         cfg.stepMinutes = intOf(etStep, 10);
-        cfg.randMin = intOf(etRandMin, 5);
-        cfg.randMax = intOf(etRandMax, 20);
+        cfg.randMin = intOf(etRandMin, 4);
+        cfg.randMax = intOf(etRandMax, 8);
         if (cfg.randMax < cfg.randMin) {
             int tmp = cfg.randMax;
             cfg.randMax = cfg.randMin;

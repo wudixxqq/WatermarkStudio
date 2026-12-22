@@ -10,9 +10,10 @@ public final class Naming {
     private Naming() {
     }
 
-    /** 基础名，例如 20261220_153308 */
+    /** 基础名，例如 20261220_153308（文件名保留秒，避免批量生成重名） */
     public static String baseName(long ts) {
-        String s = TimeFmt.format(PATTERN, ts);
+        String s = new java.text.SimpleDateFormat(PATTERN, java.util.Locale.CHINA)
+                .format(new java.util.Date(ts));
         // 时间模板被改成奇怪格式时兜底，保证是合法文件名
         StringBuilder sb = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {

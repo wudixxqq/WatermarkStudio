@@ -48,6 +48,9 @@ public final class WatermarkStyles {
     private static final int ALIGN_CENTER = 1;
     private static final int ALIGN_RIGHT = 2;
 
+    /** 当前线程正在使用的字体，避免预览与批量导出并发时互相干扰 */
+    private static final ThreadLocal<Integer> ACTIVE_FONT = new ThreadLocal<>();
+
     private WatermarkStyles() {
     }
 
@@ -70,14 +73,24 @@ public final class WatermarkStyles {
         if (style == CLASSIC || w <= 0 || h <= 0) {
             return;
         }
-        Scene main = build(style, cfg, timeText, false, w, h);
-        if (main != null) {
-            render(canvas, main);
-        }
-        if (hasText(cfg.customText)) {
-            Scene custom = build(style, cfg, null, true, w, h);
-            if (custom != null) {
-                render(canvas, custom);
+        Integer prev = ACTIVE_FONT.get();
+        ACTIVE_FONT.set(cfg.font);
+        try {
+            Scene main = build(style, cfg, timeText, false, w, h);
+            if (main != null) {
+                render(canvas, main);
+            }
+            if (hasText(cfg.customText)) {
+                Scene custom = build(style, cfg, null, true, w, h);
+                if (custom != null) {
+                    render(canvas, custom);
+                }
+            }
+        } finally {
+            if (prev == null) {
+                ACTIVE_FONT.remove();
+            } else {
+                ACTIVE_FONT.set(prev);
             }
         }
     }
@@ -87,8 +100,18 @@ public final class WatermarkStyles {
         if (style == CLASSIC || w <= 0 || h <= 0) {
             return new RectF();
         }
-        Scene sc = build(style, cfg, timeText, false, w, h);
-        return sc == null ? new RectF() : new RectF(sc.bounds);
+        Integer prev = ACTIVE_FONT.get();
+        ACTIVE_FONT.set(cfg.font);
+        try {
+            Scene sc = build(style, cfg, timeText, false, w, h);
+            return sc == null ? new RectF() : new RectF(sc.bounds);
+        } finally {
+            if (prev == null) {
+                ACTIVE_FONT.remove();
+            } else {
+                ACTIVE_FONT.set(prev);
+            }
+        }
     }
 
     public static RectF measureCustom(WatermarkConfig cfg, float w, float h) {
@@ -96,8 +119,18 @@ public final class WatermarkStyles {
         if (style == CLASSIC || w <= 0 || h <= 0) {
             return new RectF();
         }
-        Scene sc = build(style, cfg, null, true, w, h);
-        return sc == null ? new RectF() : new RectF(sc.bounds);
+        Integer prev = ACTIVE_FONT.get();
+        ACTIVE_FONT.set(cfg.font);
+        try {
+            Scene sc = build(style, cfg, null, true, w, h);
+            return sc == null ? new RectF() : new RectF(sc.bounds);
+        } finally {
+            if (prev == null) {
+                ACTIVE_FONT.remove();
+            } else {
+                ACTIVE_FONT.set(prev);
+            }
+        }
     }
 
     /** 统一构建入口：内容超出画面时按比例缩小字号重排，避免溢出或变形 */
@@ -743,8 +776,18 @@ public final class WatermarkStyles {
 
     private static float metricsCenter(float size) {
         Paint m = new Paint();
+        m.setTypeface(currentTypeface(false));
         m.setTextSize(size);
         return (m.ascent() + m.descent()) / 2f;
+    }
+
+    private static int currentFont() {
+        Integer f = ACTIVE_FONT.get();
+        return f == null ? Fonts.DEFAULT : f;
+    }
+
+    private static Typeface currentTypeface(boolean bold) {
+        return Fonts.typeface(currentFont(), bold);
     }
 
     private static float centerBaseline(float centerY, float size) {
@@ -752,12 +795,12 @@ public final class WatermarkStyles {
     }
 
     private static float measure(String s, float size, boolean bold) {
-        return makePaint(size, bold, ALIGN_LEFT).measureText(s);
+        return Fonts.measureText(makePaint(size, bold, ALIGN_LEFT), s);
     }
 
     private static Paint makePaint(float size, boolean bold, int align) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, bold ? Typeface.BOLD : 0));
+        p.setTypeface(currentTypeface(bold));
         p.setTextSize(size);
         p.setTextAlign(align == ALIGN_CENTER ? Paint.Align.CENTER
                 : align == ALIGN_RIGHT ? Paint.Align.RIGHT : Paint.Align.LEFT);
@@ -937,7 +980,7 @@ public final class WatermarkStyles {
                 tp.setStyle(Paint.Style.FILL);
                 tp.setColor(t.color);
                 tp.setShadowLayer(t.size * 0.16f, 0f, t.size * 0.06f, 0xB0000000);
-                canvas.drawText(t.text, t.x, t.baseline, tp);
+                Fonts.drawText(canvas, t.text, t.x, t.baseline, tp);
                 tp.clearShadowLayer();
             }
             if (t.outline) {
@@ -945,11 +988,11 @@ public final class WatermarkStyles {
                 tp.setStrokeWidth(t.size * 0.13f);
                 tp.setColor(t.outlineColor);
                 tp.setStrokeJoin(Paint.Join.ROUND);
-                canvas.drawText(t.text, t.x, t.baseline, tp);
+                Fonts.drawText(canvas, t.text, t.x, t.baseline, tp);
             }
             tp.setStyle(Paint.Style.FILL);
             tp.setColor(t.color);
-            canvas.drawText(t.text, t.x, t.baseline, tp);
+            Fonts.drawText(canvas, t.text, t.x, t.baseline, tp);
         }
     }
 }

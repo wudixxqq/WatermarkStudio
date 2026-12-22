@@ -16,6 +16,7 @@ public class Paint {
     private Style style = Style.FILL;
     private Align align = Align.LEFT;
     private int color = 0xFF000000;
+    private Typeface typeface;
 
     public Paint() {
     }
@@ -23,7 +24,24 @@ public class Paint {
     public Paint(int flags) {
     }
 
+    public Paint(Paint src) {
+        textSize = src.textSize;
+        style = src.style;
+        align = src.align;
+        color = src.color;
+        typeface = src.typeface;
+    }
+
     public void setTypeface(Typeface tf) {
+        typeface = tf;
+    }
+
+    public Typeface getTypeface() {
+        return typeface;
+    }
+
+    public boolean hasGlyph(String s) {
+        return true;
     }
 
     public void setTextSize(float s) {

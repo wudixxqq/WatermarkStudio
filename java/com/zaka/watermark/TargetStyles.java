@@ -78,6 +78,7 @@ public final class TargetStyles {
         if (appContext == null) {
             appContext = context;
         }
+        Fonts.init(context);
     }
 
     public static int count() {
@@ -396,7 +397,7 @@ public final class TargetStyles {
             card.imgBg = true;
         }
         addText(card, c.date("yyyy.MM.dd"), 14, WHITE, true, false, c);
-        addClock(card, c.date("HH:mm:ss"), 38, electric ? c.accent : WHITE, c);
+        addClock(card, c.date("HH:mm"), 38, electric ? c.accent : WHITE, c);
         Node wrap = vbox(0, 0, 0);
         wrap.kids.add(card);
         // addFields：自定义文字、地点（排除时间）
@@ -429,7 +430,7 @@ public final class TargetStyles {
         addText(col, c.customOr("现场拍照"), 34, WHITE, true, false, c);
         addText(col, c.coords, 13, WHITE, false, false, c);
         addText(col, c.addr, 13, WHITE, false, false, c);
-        addText(col, c.date("yyyy-MM-dd HH:mm:ss"), 13, WHITE, false, false, c);
+        addText(col, c.date("yyyy-MM-dd HH:mm"), 13, WHITE, false, false, c);
         return col;
     }
 
@@ -786,13 +787,18 @@ public final class TargetStyles {
         box.kids.add(n);
     }
 
-    private static Paint makePaint(Node n, float u) {
+    private static Paint makePaint(Node n, float u, Ctx c) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        Typeface digit = n.clock ? digitsTypeface() : null;
-        if (digit != null) {
-            p.setTypeface(digit);
+        if (c.cfg.font != Fonts.DEFAULT) {
+            // 用户选择了内置字体时，全部水印文字统一使用所选字体
+            p.setTypeface(Fonts.typeface(c.cfg.font, n.bold));
         } else {
-            p.setTypeface(Typeface.create(Typeface.DEFAULT, n.bold ? Typeface.BOLD : 0));
+            Typeface digit = n.clock ? digitsTypeface() : null;
+            if (digit != null) {
+                p.setTypeface(digit);
+            } else {
+                p.setTypeface(Typeface.create(Typeface.DEFAULT, n.bold ? Typeface.BOLD : 0));
+            }
         }
         p.setTextSize(n.sp * u);
         return p;
@@ -801,7 +807,7 @@ public final class TargetStyles {
     private static void measureNode(Node n, Ctx c) {
         float u = c.u;
         if (n.kind == Node.TEXT) {
-            Paint p = makePaint(n, u);
+            Paint p = makePaint(n, u, c);
             n.lineH = p.descent() - p.ascent();
             if (n.lineH <= 0f) {
                 n.lineH = n.sp * u * 1.17f;
@@ -821,7 +827,7 @@ public final class TargetStyles {
             if (all.size() > 3) {
                 all = new ArrayList<>(all.subList(0, 3));
                 String last = all.get(2);
-                while (last.length() > 1 && p.measureText(last + "…") > maxContentW) {
+                while (last.length() > 1 && Fonts.measureText(p, last + "…") > maxContentW) {
                     last = last.substring(0, last.length() - 1);
                 }
                 all.set(2, last + "…");
@@ -830,7 +836,7 @@ public final class TargetStyles {
             n.lineW = new float[n.lines.length];
             float maxW = 0f;
             for (int i = 0; i < n.lines.length; i++) {
-                n.lineW[i] = p.measureText(n.lines[i]);
+                n.lineW[i] = Fonts.measureText(p, n.lines[i]);
                 maxW = Math.max(maxW, n.lineW[i]);
             }
             n.w = maxW + 3f * u;
@@ -934,14 +940,14 @@ public final class TargetStyles {
                 canvas.drawBitmap(bm, (Rect) null, new RectF(x, y, x + n.w, y + n.h), p);
             }
         } else if (n.kind == Node.TEXT) {
-            Paint p = makePaint(n, u);
+            Paint p = makePaint(n, u, c);
             p.setColor(withAlpha(n.color, c.alpha));
             if (n.shadow) {
                 p.setShadowLayer(u, 0f, u, withAlpha(0x99000000, c.alpha));
             }
             for (int i = 0; i < n.lines.length; i++) {
                 float baseline = y + u - p.ascent() + i * n.lineH;
-                canvas.drawText(n.lines[i], x + u, baseline, p);
+                Fonts.drawText(canvas, n.lines[i], x + u, baseline, p);
             }
         }
     }

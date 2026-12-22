@@ -275,6 +275,26 @@
                 android:layout_marginTop="6dp"
                 android:orientation="horizontal" />
 
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="字体"
+                style="@style/Label" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/font_row"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
+            </HorizontalScrollView>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -369,10 +389,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:hint="yyyy-MM-dd HH:mm:ss"
+                android:hint="yyyy-MM-dd HH:mm"
                 android:inputType="text"
                 android:singleLine="true"
-                android:text="yyyy-MM-dd HH:mm:ss"
+                android:text="yyyy-MM-dd HH:mm"
                 style="@style/Input" />
 
             <HorizontalScrollView
@@ -509,7 +529,6 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:buttonTint="#4F8CFF"
-                    android:checked="true"
                     android:text="固定步长（每张 +N 分钟）"
                     android:textColor="#C3CCDC"
                     android:textSize="13sp" />
@@ -519,6 +538,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:buttonTint="#4F8CFF"
+                    android:checked="true"
                     android:text="随机范围（每张 +N～M 分钟随机）"
                     android:textColor="#C3CCDC"
                     android:textSize="13sp" />
@@ -530,7 +550,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <EditText
                     android:id="@+id/et_step"
@@ -556,8 +577,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:visibility="gone">
+                android:orientation="horizontal">
 
                 <EditText
                     android:id="@+id/et_rand_min"
@@ -566,7 +586,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:inputType="number"
-                    android:text="5"
+                    android:text="4"
                     style="@style/Input" />
 
                 <TextView
@@ -584,7 +604,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:inputType="number"
-                    android:text="20"
+                    android:text="8"
                     style="@style/Input" />
 
                 <TextView

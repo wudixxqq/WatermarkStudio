@@ -20,8 +20,8 @@ $BT/aapt2 link -o build/base.apk \
   --java build/gen \
   --min-sdk-version 24 \
   --target-sdk-version 34 \
-  --version-code 5 \
-  --version-name 1.4 \
+  --version-code 8 \
+  --version-name 1.7 \
   --auto-add-overlay
 
 echo "[3/6] 编译 Java"

@@ -19,8 +19,12 @@ public final class WatermarkRenderer {
     }
 
     public static Paint newTextPaint(float textSize) {
+        return newTextPaint(textSize, Fonts.DEFAULT, true);
+    }
+
+    public static Paint newTextPaint(float textSize, int font, boolean bold) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
-        p.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+        p.setTypeface(Fonts.typeface(font, bold));
         p.setTextSize(textSize);
         p.setTextAlign(Paint.Align.CENTER);
         return p;
@@ -36,7 +40,7 @@ public final class WatermarkRenderer {
         if (s == null || s.length() == 0) {
             return out;
         }
-        if (maxW <= 0f || p.measureText(s) <= maxW) {
+        if (maxW <= 0f || Fonts.measureText(p, s) <= maxW) {
             out.add(s);
             return out;
         }
@@ -44,7 +48,7 @@ public final class WatermarkRenderer {
         for (int i = 0; i < s.length(); i++) {
             char ch = s.charAt(i);
             line.append(ch);
-            if (p.measureText(line.toString()) > maxW && line.length() > 1) {
+            if (Fonts.measureText(p, line.toString()) > maxW && line.length() > 1) {
                 line.setLength(line.length() - 1);
                 out.add(line.toString());
                 line = new StringBuilder();
@@ -103,7 +107,7 @@ public final class WatermarkRenderer {
         float lh = lineHeight(p);
         float bw = 0f;
         for (String s : lines) {
-            bw = Math.max(bw, p.measureText(s));
+            bw = Math.max(bw, Fonts.measureText(p, s));
         }
         float bh = lh * lines.size();
         float left = xRatio * w - bw / 2f;
@@ -133,7 +137,7 @@ public final class WatermarkRenderer {
         if (style != WatermarkStyles.CLASSIC) {
             return WatermarkStyles.measureMain(cfg, timeText, w, h);
         }
-        Paint p = newTextPaint(fontSize(cfg, w, h));
+        Paint p = newTextPaint(fontSize(cfg, w, h), cfg.font, true);
         List<String> lines = buildLines(p, cfg, timeText, w * 0.92f);
         return box(p, lines, cfg, w, h);
     }
@@ -148,7 +152,7 @@ public final class WatermarkRenderer {
         if (style != WatermarkStyles.CLASSIC) {
             return WatermarkStyles.measureCustom(cfg, w, h);
         }
-        Paint p = newTextPaint(fontSize(cfg, w, h));
+        Paint p = newTextPaint(fontSize(cfg, w, h), cfg.font, true);
         List<String> lines = customLines(p, cfg, w * 0.92f);
         return boxAt(p, lines, cfg.customX, cfg.customY, w, h);
     }
@@ -171,7 +175,7 @@ public final class WatermarkRenderer {
             return;
         }
         float fs = fontSize(cfg, w, h);
-        Paint p = newTextPaint(fs);
+        Paint p = newTextPaint(fs, cfg.font, true);
         float lh = lineHeight(p);
 
         List<String> main = buildLines(p, cfg, timeText, w * 0.92f);
@@ -199,7 +203,7 @@ public final class WatermarkRenderer {
             p.setColor(color);
             p.setShadowLayer(fs * 0.16f, 0f, fs * 0.06f, 0xB0000000);
             for (int i = 0; i < lines.size(); i++) {
-                canvas.drawText(lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
+                Fonts.drawText(canvas, lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
             }
             p.clearShadowLayer();
         }
@@ -211,7 +215,7 @@ public final class WatermarkRenderer {
             p.setColor(strokeColor);
             p.setStrokeJoin(Paint.Join.ROUND);
             for (int i = 0; i < lines.size(); i++) {
-                canvas.drawText(lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
+                Fonts.drawText(canvas, lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
             }
         }
 
@@ -219,7 +223,7 @@ public final class WatermarkRenderer {
         p.setStyle(Paint.Style.FILL);
         p.setColor(color);
         for (int i = 0; i < lines.size(); i++) {
-            canvas.drawText(lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
+            Fonts.drawText(canvas, lines.get(i), r.centerX(), baseline(p, r.top, lh, i), p);
         }
     }
 

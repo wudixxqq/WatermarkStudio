@@ -8,6 +8,10 @@ public class Typeface {
         return new Typeface();
     }
 
+    public static Typeface create(Typeface family, int style) {
+        return new Typeface();
+    }
+
     public static Typeface createFromAsset(android.content.res.AssetManager mgr, String path) {
         return new Typeface();
     }

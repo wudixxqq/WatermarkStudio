@@ -1,5 +1,6 @@
 build/
 keystore.jks
+*.idsig
 .uploads/
 *.iml
 .idea/
