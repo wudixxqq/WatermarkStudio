@@ -14,7 +14,7 @@ import android.view.View;
 public class PreviewView extends View {
 
     public interface OnPositionChanged {
-        void onPositionChanged(float xRatio, float yRatio);
+        void onPositionChanged(int block, float xRatio, float yRatio);
     }
 
     public static final int BLOCK_MAIN = 0;
@@ -202,7 +202,8 @@ public class PreviewView extends View {
                 dragging = false;
                 invalidate();
                 if (listener != null && config != null) {
-                    listener.onPositionChanged(activeBlock == BLOCK_CUSTOM ? config.customX : config.xRatio,
+                    listener.onPositionChanged(activeBlock,
+                            activeBlock == BLOCK_CUSTOM ? config.customX : config.xRatio,
                             activeBlock == BLOCK_CUSTOM ? config.customY : config.yRatio);
                 }
                 return true;

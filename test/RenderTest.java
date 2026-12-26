@@ -200,6 +200,8 @@ public class RenderTest {
         testFonts();
         // 18. 批量时间递增：默认随机 4~8 分钟，自定义区间边界校验
         testBatchTime();
+        // 19. 配置持久化：全量往返、损坏容错、旧数据兼容与重置
+        testConfigStore();
 
         System.out.println("\n结果: " + pass + " 通过 / " + fail + " 失败");
         if (fail > 0) {
@@ -573,6 +575,129 @@ public class RenderTest {
             prev = t;
         }
         check("批量 500 张时间戳相邻间隔均在 4~8 分钟内", stepsOk, "ok");
+    }
+
+    private static void testConfigStore() {
+        android.content.Context.clearAllPrefs();
+        android.content.Context ctx = new android.content.Context();
+        WatermarkConfig c = new WatermarkConfig();
+        c.style = WatermarkStyles.CHECKIN;
+        c.font = 2;
+        c.timePattern = "yyyy年MM月dd日 HH:mm";
+        c.address = "杭州市西湖区文三路 90 号";
+        c.customText = "打卡第 12 天\n周末散步";
+        c.xRatio = 0.25f;
+        c.yRatio = 0.87f;
+        c.customX = 0.72f;
+        c.customY = 0.18f;
+        c.textColor = 0xFFFFD400;
+        c.alpha = 180;
+        c.sizeRatio = 0.05f;
+        c.stroke = false;
+        c.shadow = false;
+        c.strokeColor = 0xFF112233;
+        c.strokeWidthRatio = 0.2f;
+        c.writeExif = false;
+        c.startTime = 1797751980000L;
+        c.advanceMode = 0;
+        c.stepMinutes = 15;
+        c.randMin = 6;
+        c.randMax = 9;
+        c.latitude = 30.123456789;
+        c.longitude = 120.987654321;
+        c.gpsJitter = false;
+        c.gpsJitterMeters = 123;
+        ConfigStore.save(ctx, c, true);
+
+        WatermarkConfig l = new WatermarkConfig();
+        boolean useExif = ConfigStore.load(ctx, l);
+        check("持久化：样式/字体", l.style == c.style && l.font == c.font,
+                "style=" + l.style + " font=" + l.font);
+        check("持久化：位置设置",
+                Math.abs(l.xRatio - 0.25f) < 1e-6 && Math.abs(l.yRatio - 0.87f) < 1e-6
+                        && Math.abs(l.customX - 0.72f) < 1e-6 && Math.abs(l.customY - 0.18f) < 1e-6,
+                l.xRatio + "," + l.yRatio + " / " + l.customX + "," + l.customY);
+        check("持久化：内容文本",
+                l.timePattern.equals(c.timePattern) && l.address.equals(c.address)
+                        && l.customText.equals(c.customText),
+                l.timePattern + " | " + l.address + " | " + l.customText);
+        check("持久化：外观参数",
+                l.textColor == c.textColor && l.alpha == c.alpha
+                        && Math.abs(l.sizeRatio - c.sizeRatio) < 1e-6
+                        && l.stroke == c.stroke && l.shadow == c.shadow
+                        && l.strokeColor == c.strokeColor
+                        && Math.abs(l.strokeWidthRatio - c.strokeWidthRatio) < 1e-6,
+                "color=" + Integer.toHexString(l.textColor) + " alpha=" + l.alpha);
+        check("持久化：批量递增与 EXIF",
+                l.advanceMode == 0 && l.stepMinutes == 15 && l.randMin == 6 && l.randMax == 9
+                        && l.writeExif == false && useExif == true && l.startTime == c.startTime,
+                l.advanceMode + " " + l.stepMinutes + " " + l.randMin + "-" + l.randMax
+                        + " useExif=" + useExif);
+        check("持久化：GPS 坐标与偏移",
+                Math.abs(l.latitude - c.latitude) < 1e-9
+                        && Math.abs(l.longitude - c.longitude) < 1e-9
+                        && l.gpsJitter == false && l.gpsJitterMeters == 123,
+                l.latitude + "," + l.longitude + " jitter=" + l.gpsJitterMeters);
+
+        // 重置后回到默认值
+        ConfigStore.reset(ctx);
+        WatermarkConfig d = new WatermarkConfig();
+        boolean useExif2 = ConfigStore.load(ctx, d);
+        WatermarkConfig def = new WatermarkConfig();
+        check("重置后恢复默认配置",
+                d.style == def.style && d.font == def.font
+                        && d.address.equals(def.address) && d.customText.equals(def.customText)
+                        && d.advanceMode == def.advanceMode && d.randMin == 4 && d.randMax == 8
+                        && d.alpha == def.alpha && Math.abs(d.xRatio - def.xRatio) < 1e-6
+                        && useExif2 == false,
+                "style=" + d.style + " font=" + d.font + " rand=" + d.randMin + "-" + d.randMax);
+
+        // 损坏/非法字段独立容错：坏字段回落默认，其他合法字段仍能恢复
+        android.content.SharedPreferences sp = ctx.getSharedPreferences(ConfigStore.PREFS_NAME,
+                android.content.Context.MODE_PRIVATE);
+        sp.edit()
+                .putString("style", "bad")
+                .putInt("font", 999)
+                .putFloat("size_ratio", -1f)
+                .putFloat("x_ratio", 9f)
+                .putInt("alpha", 999)
+                .putInt("rand_min", 50)
+                .putInt("rand_max", 2)
+                .putString("address", "杭州市西湖区文三路")
+                .putString("custom_text", "损坏测试")
+                .putInt("advance_mode", 7)
+                .apply();
+        WatermarkConfig bad = new WatermarkConfig();
+        ConfigStore.load(ctx, bad);
+        check("损坏字段回落且范围收敛",
+                bad.style == def.style && bad.font == def.font
+                        && Math.abs(bad.sizeRatio - 0.015f) < 1e-6
+                        && bad.xRatio == 1f && bad.alpha == 255
+                        && bad.randMin == 2 && bad.randMax == 50
+                        && bad.advanceMode == 1,
+                "style=" + bad.style + " font=" + bad.font + " size=" + bad.sizeRatio
+                        + " x=" + bad.xRatio + " alpha=" + bad.alpha + " rand=" + bad.randMin + "-" + bad.randMax);
+        check("损坏字段不影响其他合法配置",
+                bad.address.equals("杭州市西湖区文三路") && bad.customText.equals("损坏测试"),
+                bad.address + " | " + bad.customText);
+
+        // 旧版本/缺失字段：只存了少量旧 key 时，其余按默认值补齐
+        ConfigStore.reset(ctx);
+        sp.edit()
+                .putInt("style", WatermarkStyles.BUSINESS)
+                .putString("address", "旧版地址")
+                .putString("custom_text", "旧版自定义")
+                .putInt("text_color", 0xFFFF6B4A)
+                .apply();
+        WatermarkConfig old = new WatermarkConfig();
+        ConfigStore.load(ctx, old);
+        check("旧版本数据向后兼容",
+                old.style == WatermarkStyles.BUSINESS && old.address.equals("旧版地址")
+                        && old.customText.equals("旧版自定义") && old.textColor == 0xFFFF6B4A
+                        && old.font == def.font && old.advanceMode == def.advanceMode
+                        && old.randMin == 4 && old.randMax == 8,
+                "style=" + old.style + " font=" + old.font + " rand=" + old.randMin + "-" + old.randMax);
+        ConfigStore.reset(ctx);
     }
 
     private static String joinTexts(Canvas c) {

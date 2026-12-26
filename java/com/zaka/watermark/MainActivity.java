@@ -63,7 +63,9 @@ public class MainActivity extends Activity {
             "yyyy-MM-dd HH:mm", "yyyy年MM月dd日 HH:mm", "MM/dd HH:mm", "yyyy-MM-dd", "HH:mm"
     };
 
-    private final WatermarkConfig cfg = new WatermarkConfig();
+    private WatermarkConfig cfg = new WatermarkConfig();
+    private boolean useExif = false;
+    private boolean restoring = false;
     private final List<Uri> uris = new ArrayList<>();
     private final List<String> names = new ArrayList<>();
 
@@ -97,15 +99,112 @@ public class MainActivity extends Activity {
         TargetStyles.init(getApplicationContext());
         Fonts.init(getApplicationContext());
         bind();
+        loadConfig();
         setupStyles();
         setupColors();
         setupFonts();
         setupChips();
-        wire();
-        syncConfig();
-        updateTimeButton();
+        restoring = true;
+        try {
+            wire();
+            applyConfigToUi();
+        } finally {
+            restoring = false;
+        }
         preview.setConfig(cfg);
         preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+        preview.invalidate();
+    }
+
+    private void loadConfig() {
+        useExif = ConfigStore.load(this, cfg);
+        selectedColor = colorIndex(cfg.textColor);
+    }
+
+    private void saveConfig() {
+        if (restoring) {
+            return;
+        }
+        ConfigStore.save(this, cfg, useExif);
+    }
+
+    private int colorIndex(int color) {
+        for (int i = 0; i < SWATCH_COLORS.length; i++) {
+            if (SWATCH_COLORS[i] == color) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 把当前配置回填到所有界面控件（不触发监听器回写/保存） */
+    private void applyConfigToUi() {
+        etPattern.setText(cfg.timePattern);
+        etAddress.setText(cfg.address);
+        etCustom.setText(cfg.customText);
+        etStep.setText(String.valueOf(cfg.stepMinutes));
+        etRandMin.setText(String.valueOf(cfg.randMin));
+        etRandMax.setText(String.valueOf(cfg.randMax));
+
+        sbSize.setProgress(clampInt(Math.round(cfg.sizeRatio * 1000f) - 15, 0, sbSize.getMax()));
+        sbAlpha.setProgress(clampInt(cfg.alpha - 20, 0, sbAlpha.getMax()));
+        sbJitter.setProgress(clampInt(cfg.gpsJitterMeters, 0, sbJitter.getMax()));
+        tvSizeVal.setText(String.format(Locale.US, "%.1f%%", cfg.sizeRatio * 100f));
+        tvAlphaVal.setText(Math.round(cfg.alpha * 100f / 255f) + "%");
+        tvJitterVal.setText("±" + cfg.gpsJitterMeters + " 米");
+
+        cbStroke.setChecked(cfg.stroke);
+        cbJitter.setChecked(cfg.gpsJitter);
+        swExif.setChecked(cfg.writeExif);
+        cbUseExif.setChecked(useExif);
+        rgMode.check(cfg.advanceMode == 1 ? R.id.rb_random : R.id.rb_fixed);
+        boolean fixed = cfg.advanceMode != 1;
+        rowFixed.setVisibility(fixed ? View.VISIBLE : View.GONE);
+        rowRandom.setVisibility(fixed ? View.GONE : View.VISIBLE);
+
+        selectedColor = colorIndex(cfg.textColor);
+        paintStyleChips();
+        paintSwatches();
+        paintFontChips();
+        updateTimeButton();
+        preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+        preview.invalidate();
+    }
+
+    private int clampInt(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
+    private void resetConfig() {
+        ConfigStore.reset(this);
+        cfg = new WatermarkConfig();
+        useExif = false;
+        preview.setConfig(cfg);
+        restoring = true;
+        try {
+            applyConfigToUi();
+        } finally {
+            restoring = false;
+        }
+        preview.setConfig(cfg);
+        preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+        preview.invalidate();
+        saveConfig();
+    }
+
+    private void confirmReset() {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复默认配置")
+                .setMessage("将把水印位置、样式、字体、外观、内容、批量递增和 EXIF 等配置恢复为默认值，已选图片不受影响。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("恢复默认", new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        resetConfig();
+                        toast("已恢复默认配置");
+                    }
+                })
+                .show();
     }
 
     private void bind() {
@@ -161,6 +260,7 @@ public class MainActivity extends Activity {
                     cfg.textColor = SWATCH_COLORS[idx];
                     paintSwatches();
                     preview.invalidate();
+                    saveConfig();
                 }
             });
             colorRow.addView(v);
@@ -233,6 +333,7 @@ public class MainActivity extends Activity {
         paintStyleChips();
         paintSwatches();
         preview.invalidate();
+        saveConfig();
     }
 
     private void paintStyleChips() {
@@ -310,6 +411,7 @@ public class MainActivity extends Activity {
         cfg.font = font;
         paintFontChips();
         preview.invalidate();
+        saveConfig();
     }
 
     private void paintFontChips() {
@@ -404,9 +506,13 @@ public class MainActivity extends Activity {
         sbSize.setOnSeekBarChangeListener(new SimpleSeek() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int value, boolean fromUser) {
+                if (restoring) {
+                    return;
+                }
                 cfg.sizeRatio = (value + 15) / 1000f;
                 tvSizeVal.setText(String.format(Locale.US, "%.1f%%", cfg.sizeRatio * 100f));
                 preview.invalidate();
+                saveConfig();
             }
         });
 
@@ -415,9 +521,13 @@ public class MainActivity extends Activity {
         sbAlpha.setOnSeekBarChangeListener(new SimpleSeek() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int value, boolean fromUser) {
+                if (restoring) {
+                    return;
+                }
                 cfg.alpha = value + 20;
                 tvAlphaVal.setText(Math.round(cfg.alpha * 100f / 255f) + "%");
                 preview.invalidate();
+                saveConfig();
             }
         });
 
@@ -427,15 +537,23 @@ public class MainActivity extends Activity {
         sbJitter.setOnSeekBarChangeListener(new SimpleSeek() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int value, boolean fromUser) {
+                if (restoring) {
+                    return;
+                }
                 cfg.gpsJitterMeters = value;
                 tvJitterVal.setText("±" + value + " 米");
+                saveConfig();
             }
         });
         cbJitter.setChecked(cfg.gpsJitter);
         cbJitter.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (restoring) {
+                    return;
+                }
                 cfg.gpsJitter = isChecked;
+                saveConfig();
             }
         });
 
@@ -450,23 +568,45 @@ public class MainActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (restoring) {
+                    return;
+                }
                 cfg.customText = etCustom.getText().toString();
                 preview.invalidate();
+                saveConfig();
             }
         });
 
         cbStroke.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (restoring) {
+                    return;
+                }
                 cfg.stroke = isChecked;
                 cfg.shadow = isChecked;
                 preview.invalidate();
+                saveConfig();
             }
         });
         swExif.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (restoring) {
+                    return;
+                }
                 cfg.writeExif = isChecked;
+                saveConfig();
+            }
+        });
+        cbUseExif.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (restoring) {
+                    return;
+                }
+                useExif = isChecked;
+                saveConfig();
             }
         });
 
@@ -481,9 +621,13 @@ public class MainActivity extends Activity {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (restoring) {
+                    return;
+                }
                 cfg.timePattern = etPattern.getText().toString();
                 cfg.address = etAddress.getText().toString();
                 preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+                saveConfig();
             }
         };
         etPattern.addTextChangedListener(watcher);
@@ -506,9 +650,14 @@ public class MainActivity extends Activity {
         rgMode.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(RadioGroup group, int checkedId) {
+                if (restoring) {
+                    return;
+                }
                 boolean fixed = checkedId == R.id.rb_fixed;
                 rowFixed.setVisibility(fixed ? View.VISIBLE : View.GONE);
                 rowRandom.setVisibility(fixed ? View.GONE : View.VISIBLE);
+                cfg.advanceMode = fixed ? 0 : 1;
+                saveConfig();
             }
         });
 
@@ -519,11 +668,27 @@ public class MainActivity extends Activity {
             }
         });
 
+        View btnReset = findViewById(R.id.btn_reset);
+        if (btnReset != null) {
+            btnReset.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmReset();
+                }
+            });
+        }
+
         preview.setOnPositionChanged(new PreviewView.OnPositionChanged() {
             @Override
-            public void onPositionChanged(float xRatio, float yRatio) {
-                cfg.xRatio = xRatio;
-                cfg.yRatio = yRatio;
+            public void onPositionChanged(int block, float xRatio, float yRatio) {
+                if (block == PreviewView.BLOCK_CUSTOM) {
+                    cfg.customX = xRatio;
+                    cfg.customY = yRatio;
+                } else {
+                    cfg.xRatio = xRatio;
+                    cfg.yRatio = yRatio;
+                }
+                saveConfig();
             }
         });
     }
@@ -532,6 +697,7 @@ public class MainActivity extends Activity {
         cfg.xRatio = x;
         cfg.yRatio = y;
         preview.invalidate();
+        saveConfig();
     }
 
     private void pickImages() {
@@ -563,6 +729,7 @@ public class MainActivity extends Activity {
                         cfg.startTime = pick.getTimeInMillis();
                         updateTimeButton();
                         preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+                        saveConfig();
                     }
                 }, base.get(Calendar.HOUR_OF_DAY), base.get(Calendar.MINUTE), true);
                 d2.show();
@@ -590,6 +757,7 @@ public class MainActivity extends Activity {
                 cfg.longitude = lon;
                 etAddress.setText(address);
                 etAddress.setSelection(etAddress.getText().length());
+                saveConfig();
                 toast("定位到了：" + address);
             }
 
@@ -738,6 +906,7 @@ public class MainActivity extends Activity {
                                 cfg.startTime = t;
                                 updateTimeButton();
                                 preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+                                saveConfig();
                             }
                         });
                     }
@@ -784,6 +953,7 @@ public class MainActivity extends Activity {
             cfg.startTime = shootTime;
             updateTimeButton();
             preview.setTimeText(ImageProcessor.formatTime(cfg.timePattern, cfg.startTime));
+            saveConfig();
         }
     }
 
@@ -894,6 +1064,7 @@ public class MainActivity extends Activity {
         cfg.stroke = cbStroke.isChecked();
         cfg.shadow = cbStroke.isChecked();
         cfg.writeExif = swExif.isChecked();
+        useExif = cbUseExif.isChecked();
         cfg.advanceMode = rgMode.getCheckedRadioButtonId() == R.id.rb_random ? 1 : 0;
         cfg.stepMinutes = intOf(etStep, 10);
         cfg.randMin = intOf(etRandMin, 4);
@@ -905,6 +1076,7 @@ public class MainActivity extends Activity {
             etRandMin.setText(String.valueOf(cfg.randMin));
             etRandMax.setText(String.valueOf(cfg.randMax));
         }
+        saveConfig();
     }
 
     private int intOf(EditText et, int def) {
@@ -927,6 +1099,15 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (!restoring) {
+            syncConfig();
+            saveConfig();
+        }
     }
 
     @Override
